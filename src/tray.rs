@@ -20,6 +20,7 @@ pub const ID_LANG_AUTO: usize = 1001;
 pub const ID_LANG_SINHALA: usize = 1002;
 pub const ID_LANG_ENGLISH: usize = 1003;
 
+pub const ID_PROV_BUILTIN: usize = 1009;
 pub const ID_PROV_GROQ: usize = 1010;
 pub const ID_PROV_GEMINI: usize = 1011;
 pub const ID_PROV_CUSTOM: usize = 1012;
@@ -102,7 +103,7 @@ impl TrayIcon {
             }
 
             let header = format!(
-                "Svara v1.1  •  Hold {}",
+                "Svara v1.2  •  Hold {}",
                 cfg.hotkey.display_name().replace(" (Recommended)", "")
             );
             AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, to_wide(&header).as_ptr());
@@ -134,15 +135,21 @@ impl TrayIcon {
             let prov_menu = CreatePopupMenu();
             AppendMenuW(
                 prov_menu,
+                MF_STRING | if cfg.provider == Provider::BuiltInFree { MF_CHECKED } else { 0 },
+                ID_PROV_BUILTIN,
+                to_wide("Built-in Free AI (No API Key · Offline)").as_ptr(),
+            );
+            AppendMenuW(
+                prov_menu,
                 MF_STRING | if cfg.provider == Provider::Groq { MF_CHECKED } else { 0 },
                 ID_PROV_GROQ,
-                to_wide("Groq Whisper (Free & Ultra-Fast)").as_ptr(),
+                to_wide("Groq Whisper (Free API Key · Ultra-Fast)").as_ptr(),
             );
             AppendMenuW(
                 prov_menu,
                 MF_STRING | if cfg.provider == Provider::Gemini { MF_CHECKED } else { 0 },
                 ID_PROV_GEMINI,
-                to_wide("Google Gemini (Free & Best Sinhala)").as_ptr(),
+                to_wide("Google Gemini (Free API Key · Best Sinhala)").as_ptr(),
             );
             AppendMenuW(
                 prov_menu,

@@ -1,4 +1,5 @@
 use crate::config::{AppConfig, Language, Provider};
+use crate::offline;
 use base64::Engine;
 use serde::Deserialize;
 use std::time::Duration;
@@ -28,8 +29,12 @@ struct GeminiPart {
     text: Option<String>,
 }
 
-pub fn transcribe(cfg: &AppConfig, wav_bytes: &[u8]) -> Result<String, String> {
+pub fn transcribe<F>(cfg: &AppConfig, wav_bytes: &[u8], on_status: F) -> Result<String, String>
+where
+    F: FnMut(&str),
+{
     match cfg.provider {
+        Provider::BuiltInFree => offline::transcribe_offline(cfg, wav_bytes, on_status),
         Provider::Groq => transcribe_openai_compat(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             cfg.groq_api_key.trim(),
@@ -79,13 +84,12 @@ fn transcribe_openai_compat(
         return Err(format!("{provider_label} URL is empty. Configure it in Settings."));
     }
     if provider_label == "Groq" && api_key.is_empty() {
-        return Err("Groq API key not set. Right-click Svara tray icon → Settings.".to_string());
+        return Err("Groq API key not set. Open Settings for free key link.".to_string());
     }
 
     let boundary = "----SvaraBoundary9f8e7d6c5b4a";
     let mut body = Vec::with_capacity(wav_bytes.len() + 1024);
 
-    // file field
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         b"Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n",
@@ -94,7 +98,6 @@ fn transcribe_openai_compat(
     body.extend_from_slice(wav_bytes);
     body.extend_from_slice(b"\r\n");
 
-    // model field
     append_form_field(&mut body, boundary, "model", model);
     append_form_field(&mut body, boundary, "response_format", "json");
     append_form_field(&mut body, boundary, "temperature", "0");
@@ -167,7 +170,7 @@ fn transcribe_gemini(
     wav_bytes: &[u8],
 ) -> Result<String, String> {
     if api_key.is_empty() {
-        return Err("Gemini API key not set. Right-click Svara tray icon → Settings.".to_string());
+        return Err("Gemini API key not set. Open Settings for free key link.".to_string());
     }
 
     let url = format!(

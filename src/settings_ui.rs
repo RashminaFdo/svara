@@ -1,5 +1,6 @@
-use crate::config::{AppConfig, HotkeyPreset, Language, Provider};
+use crate::config::{AppConfig, HotkeyPreset, Language, OfflineModel, Provider};
 use crate::glass;
+use crate::offline;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::Mutex;
@@ -15,6 +16,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
@@ -22,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK,
     BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
     CBN_SELCHANGE, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_PASSWORD, HICON, IMAGE_ICON,
-    LR_DEFAULTSIZE, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND,
+    LR_DEFAULTSIZE, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
     WM_DRAWITEM, WM_ERASEBKGND, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
     WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -31,28 +33,32 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub const WM_APP_SETTINGS_SAVED: u32 = WM_APP + 20;
 
 const IDC_PROVIDER: isize = 201;
-const IDC_API_KEY: isize = 202;
-const IDC_SHOW_KEY: isize = 203;
-const IDC_GET_KEY: isize = 204;
-const IDC_MODEL: isize = 205;
-const IDC_ENDPOINT_LABEL: isize = 206;
-const IDC_ENDPOINT: isize = 207;
-const IDC_LANGUAGE: isize = 208;
-const IDC_HOTKEY: isize = 209;
-const IDC_AUTOSTART: isize = 210;
-const IDC_OVERLAY: isize = 211;
-const IDC_CHIME: isize = 212;
-const IDC_RESTORE_CLIP: isize = 213;
-const IDC_SAVE: isize = 214;
-const IDC_CANCEL: isize = 215;
+const IDC_GUIDE_TEXT: isize = 202;
+const IDC_GET_KEY: isize = 203;
+const IDC_API_KEY_LABEL: isize = 204;
+const IDC_API_KEY: isize = 205;
+const IDC_SHOW_KEY: isize = 206;
+const IDC_OFFLINE_MODEL: isize = 207;
+const IDC_MODEL_LABEL: isize = 208;
+const IDC_MODEL: isize = 209;
+const IDC_ENDPOINT_LABEL: isize = 210;
+const IDC_ENDPOINT: isize = 211;
+const IDC_LANGUAGE: isize = 212;
+const IDC_HOTKEY: isize = 213;
+const IDC_AUTOSTART: isize = 214;
+const IDC_OVERLAY: isize = 215;
+const IDC_CHIME: isize = 216;
+const IDC_RESTORE_CLIP: isize = 217;
+const IDC_SAVE: isize = 218;
+const IDC_CANCEL: isize = 219;
 
 const EM_SETPASSWORDCHAR: u32 = 0x00CC;
 const BST_CHECKED: usize = 1;
 const BST_UNCHECKED: usize = 0;
 const ODS_SELECTED: u32 = 0x0001;
 
-const WIN_W: i32 = 524;
-const WIN_H: i32 = 592;
+const WIN_W: i32 = 540;
+const WIN_H: i32 = 668;
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -64,14 +70,19 @@ struct SettingsState {
     cfg: AppConfig,
     font_normal: HFONT,
     font_bold: HFONT,
+    font_small: HFONT,
     font_title: HFONT,
     font_sub: HFONT,
     brush_card: HBRUSH,
     brush_input: HBRUSH,
     ctrl_provider: HWND,
+    ctrl_guide: HWND,
+    ctrl_get_key: HWND,
+    ctrl_api_key_label: HWND,
     ctrl_api_key: HWND,
     ctrl_show_key: HWND,
-    ctrl_get_key: HWND,
+    ctrl_offline_model: HWND,
+    ctrl_model_label: HWND,
     ctrl_model: HWND,
     ctrl_endpoint_label: HWND,
     ctrl_endpoint: HWND,
@@ -111,7 +122,7 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
         }
     }
 
-    let class_name = to_wide("SvaraLiquidGlassSettingsClass");
+    let class_name = to_wide("SvaraLiquidGlassSettingsV2Class");
     let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
     let hicon = unsafe {
         LoadImageW(
@@ -146,7 +157,7 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let x = (screen_w - WIN_W) / 2;
-    let y = (screen_h - WIN_H) / 2;
+    let y = ((screen_h - WIN_H) / 2).max(20);
 
     let hwnd = unsafe {
         CreateWindowExW(
@@ -169,44 +180,98 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
         return;
     }
 
-    // Apply true macOS-style real-time background-reactive Acrylic Liquid Glass to Settings window!
     glass::enable_liquid_glass(hwnd, 0x721C130C, true);
 
     let font_normal = create_font(-14, FW_NORMAL as i32);
     let font_bold = create_font(-13, FW_SEMIBOLD as i32);
+    let font_small = create_font(-12, FW_NORMAL as i32);
     let font_title = create_font(-20, FW_BOLD as i32);
     let font_sub = create_font(-12, FW_NORMAL as i32);
     let brush_card = unsafe { CreateSolidBrush(rgb(20, 27, 45)) };
     let brush_input = unsafe { CreateSolidBrush(rgb(13, 18, 32)) };
 
     let x_pad = 34;
-    let full_w = 438;
-    let mut y_cur = 78;
+    let full_w = 454;
+    let mut y_cur = 76;
 
-    // --- Card 1: Speech Engine & API Key ---
-    create_label(hwnd, hinstance, font_bold, "SPEECH ENGINE (FREE TIER)", x_pad, y_cur, full_w, 18);
+    // --- Card 1: Speech Engine + Per-Model Free Link & Step-by-Step Guide ---
+    create_label(hwnd, hinstance, font_bold, "SPEECH ENGINE (100% FREE)", x_pad, y_cur, full_w, 18);
     y_cur += 22;
-    let ctrl_provider = create_combobox(hwnd, hinstance, font_normal, IDC_PROVIDER, x_pad, y_cur, full_w, 160);
-    combo_add(ctrl_provider, Provider::Groq.display_name());
-    combo_add(ctrl_provider, Provider::Gemini.display_name());
-    combo_add(ctrl_provider, Provider::CustomOpenAi.display_name());
+    let ctrl_provider = create_combobox(hwnd, hinstance, font_normal, IDC_PROVIDER, x_pad, y_cur, full_w, 180);
+    for idx in 0..4 {
+        combo_add(ctrl_provider, Provider::from_index(idx).display_name());
+    }
     combo_select(ctrl_provider, cfg.provider.to_index());
-    y_cur += 36;
+    y_cur += 34;
 
-    create_label(hwnd, hinstance, font_bold, "API KEY", x_pad, y_cur + 2, 160, 18);
+    // Direct action / Free API key link button for the selected engine
     let ctrl_get_key = create_glass_button(
         hwnd,
         hinstance,
         font_bold,
-        "Get Free Groq Key ↗",
+        "Built-in Free Offline AI — Ready",
         IDC_GET_KEY,
-        x_pad + full_w - 156,
-        y_cur - 3,
-        156,
-        24,
+        x_pad,
+        y_cur,
+        full_w,
+        28,
     );
-    y_cur += 24;
-    let ctrl_api_key = create_edit(hwnd, hinstance, font_normal, IDC_API_KEY, x_pad, y_cur, full_w - 76, 26, true);
+    y_cur += 34;
+
+    // Step-by-step instructions for the selected engine (3 lines)
+    let ctrl_guide = create_label_id(
+        hwnd,
+        hinstance,
+        font_small,
+        "",
+        IDC_GUIDE_TEXT,
+        x_pad,
+        y_cur,
+        full_w,
+        48,
+    );
+    y_cur += 54;
+
+    // Row for either Offline Model Picker (when BuiltInFree) OR API Key (when Cloud)
+    let ctrl_api_key_label = create_label_id(
+        hwnd,
+        hinstance,
+        font_bold,
+        "API KEY",
+        IDC_API_KEY_LABEL,
+        x_pad,
+        y_cur,
+        full_w,
+        18,
+    );
+    y_cur += 20;
+
+    let ctrl_offline_model = create_combobox(
+        hwnd,
+        hinstance,
+        font_normal,
+        IDC_OFFLINE_MODEL,
+        x_pad,
+        y_cur,
+        full_w,
+        150,
+    );
+    for idx in 0..3 {
+        combo_add(ctrl_offline_model, OfflineModel::from_index(idx).display_name());
+    }
+    combo_select(ctrl_offline_model, cfg.offline_model.to_index());
+
+    let ctrl_api_key = create_edit(
+        hwnd,
+        hinstance,
+        font_normal,
+        IDC_API_KEY,
+        x_pad,
+        y_cur,
+        full_w - 76,
+        26,
+        true,
+    );
     let ctrl_show_key = create_glass_button(
         hwnd,
         hinstance,
@@ -218,10 +283,21 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
         68,
         26,
     );
-    y_cur += 36;
+    y_cur += 34;
 
+    // Model + Custom Endpoint URL row
     let half_w = (full_w - 14) / 2;
-    create_label(hwnd, hinstance, font_bold, "MODEL", x_pad, y_cur, half_w, 18);
+    let ctrl_model_label = create_label_id(
+        hwnd,
+        hinstance,
+        font_bold,
+        "CLOUD MODEL",
+        IDC_MODEL_LABEL,
+        x_pad,
+        y_cur,
+        half_w,
+        18,
+    );
     let ctrl_endpoint_label = create_label_id(
         hwnd,
         hinstance,
@@ -370,14 +446,19 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
         cfg,
         font_normal,
         font_bold,
+        font_small,
         font_title,
         font_sub,
         brush_card,
         brush_input,
         ctrl_provider,
+        ctrl_guide,
+        ctrl_get_key,
+        ctrl_api_key_label,
         ctrl_api_key,
         ctrl_show_key,
-        ctrl_get_key,
+        ctrl_offline_model,
+        ctrl_model_label,
         ctrl_model,
         ctrl_endpoint_label,
         ctrl_endpoint,
@@ -404,51 +485,107 @@ pub fn open_settings(parent_hwnd: HWND, cfg: AppConfig) {
 }
 
 fn stash_provider_fields(st: &mut SettingsState) {
-    let key = get_window_text(st.ctrl_api_key);
-    let model = get_window_text(st.ctrl_model);
-    let endpoint = get_window_text(st.ctrl_endpoint);
     match st.active_provider {
+        Provider::BuiltInFree => {
+            st.cfg.offline_model = OfflineModel::from_index(combo_get_sel(st.ctrl_offline_model));
+        }
         Provider::Groq => {
-            st.cfg.groq_api_key = key;
-            st.cfg.groq_model = model;
+            st.cfg.groq_api_key = get_window_text(st.ctrl_api_key);
+            st.cfg.groq_model = get_window_text(st.ctrl_model);
         }
         Provider::Gemini => {
-            st.cfg.gemini_api_key = key;
-            st.cfg.gemini_model = model;
+            st.cfg.gemini_api_key = get_window_text(st.ctrl_api_key);
+            st.cfg.gemini_model = get_window_text(st.ctrl_model);
         }
         Provider::CustomOpenAi => {
-            st.cfg.custom_api_key = key;
-            st.cfg.custom_model = model;
-            st.cfg.custom_endpoint = endpoint;
+            st.cfg.custom_api_key = get_window_text(st.ctrl_api_key);
+            st.cfg.custom_model = get_window_text(st.ctrl_model);
+            st.cfg.custom_endpoint = get_window_text(st.ctrl_endpoint);
         }
     }
 }
 
 fn populate_provider_fields(st: &SettingsState, provider: Provider) {
-    let (key, model, show_endpoint) = match provider {
-        Provider::Groq => (&st.cfg.groq_api_key, &st.cfg.groq_model, false),
-        Provider::Gemini => (&st.cfg.gemini_api_key, &st.cfg.gemini_model, false),
-        Provider::CustomOpenAi => (&st.cfg.custom_api_key, &st.cfg.custom_model, true),
-    };
-    set_window_text(st.ctrl_api_key, key);
-    set_window_text(st.ctrl_model, model);
+    let is_offline = provider == Provider::BuiltInFree;
+    let is_custom = provider == Provider::CustomOpenAi;
+
+    unsafe {
+        // Toggle Offline Model dropdown vs Cloud API Key input
+        ShowWindow(st.ctrl_offline_model, if is_offline { SW_SHOW } else { SW_HIDE });
+        ShowWindow(st.ctrl_api_key, if is_offline { SW_HIDE } else { SW_SHOW });
+        ShowWindow(st.ctrl_show_key, if is_offline { SW_HIDE } else { SW_SHOW });
+
+        EnableWindow(st.ctrl_model, if is_offline { 0 } else { 1 });
+        EnableWindow(st.ctrl_model_label, if is_offline { 0 } else { 1 });
+        EnableWindow(st.ctrl_endpoint, if is_custom { 1 } else { 0 });
+        EnableWindow(st.ctrl_endpoint_label, if is_custom { 1 } else { 0 });
+    }
+
+    match provider {
+        Provider::BuiltInFree => {
+            let model = OfflineModel::from_index(combo_get_sel(st.ctrl_offline_model));
+            let ready = offline::is_ready(model);
+            set_window_text(st.ctrl_api_key_label, "OFFLINE AI MODEL (0 MB IDLE RAM)");
+            set_window_text(
+                st.ctrl_get_key,
+                if ready {
+                    "Offline AI Installed & Ready ✓ (Open Folder)"
+                } else {
+                    "Zero API Keys Needed · Auto-Downloads on First Use (Click to Pre-Download)"
+                },
+            );
+            set_window_text(
+                st.ctrl_guide,
+                "Install & play — NO API key or account required! On your first dictation, Svara downloads the free open-source Whisper AI once. It runs on-demand at low priority and exits immediately (0 MB idle RAM).",
+            );
+            set_window_text(st.ctrl_model, "Built-in whisper.cpp (local)");
+        }
+        Provider::Groq => {
+            set_window_text(st.ctrl_api_key_label, "GROQ API KEY (STARTS WITH gsk_)");
+            set_window_text(
+                st.ctrl_get_key,
+                "Get Free Groq API Key  →  console.groq.com/keys ↗",
+            );
+            set_window_text(
+                st.ctrl_guide,
+                "How to get your FREE Groq key (no credit card):\n1. Click the link button above & sign in with Google/GitHub.\n2. Click 'Create API Key', copy it, paste below & click Save.",
+            );
+            set_window_text(st.ctrl_api_key, &st.cfg.groq_api_key);
+            set_window_text(st.ctrl_model, &st.cfg.groq_model);
+        }
+        Provider::Gemini => {
+            set_window_text(st.ctrl_api_key_label, "GEMINI API KEY (STARTS WITH AIza)");
+            set_window_text(
+                st.ctrl_get_key,
+                "Get Free Gemini API Key  →  aistudio.google.com/apikey ↗",
+            );
+            set_window_text(
+                st.ctrl_guide,
+                "How to get your FREE Gemini key (best Sinhala + Singlish):\n1. Click the link button above & sign in with Google.\n2. Click 'Create API key', copy it, paste below & click Save.",
+            );
+            set_window_text(st.ctrl_api_key, &st.cfg.gemini_api_key);
+            set_window_text(st.ctrl_model, &st.cfg.gemini_model);
+        }
+        Provider::CustomOpenAi => {
+            set_window_text(st.ctrl_api_key_label, "API KEY (OPTIONAL FOR LOCAL SERVERS)");
+            set_window_text(
+                st.ctrl_get_key,
+                "Open Whisper.cpp Server Guide  →  github.com/ggml-org/whisper.cpp ↗",
+            );
+            set_window_text(
+                st.ctrl_guide,
+                "Point Svara to any local or custom OpenAI-compatible /v1/audio/transcriptions server. Enter the URL & model below and click Save.",
+            );
+            set_window_text(st.ctrl_api_key, &st.cfg.custom_api_key);
+            set_window_text(st.ctrl_model, &st.cfg.custom_model);
+        }
+    }
+
     set_window_text(st.ctrl_endpoint, &st.cfg.custom_endpoint);
     unsafe {
-        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
-            st.ctrl_endpoint,
-            if show_endpoint { 1 } else { 0 },
-        );
-        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
-            st.ctrl_endpoint_label,
-            if show_endpoint { 1 } else { 0 },
-        );
-        let btn_text = match provider {
-            Provider::Groq => "Get Free Groq Key ↗",
-            Provider::Gemini => "Get Free Gemini Key ↗",
-            Provider::CustomOpenAi => "Local Whisper Docs ↗",
-        };
-        set_window_text(st.ctrl_get_key, btn_text);
         InvalidateRect(st.ctrl_get_key, std::ptr::null(), 1);
+        InvalidateRect(st.ctrl_guide, std::ptr::null(), 1);
+        InvalidateRect(st.ctrl_api_key_label, std::ptr::null(), 1);
     }
 }
 
@@ -469,7 +606,20 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let hdc = wparam as HDC;
-            SetTextColor(hdc, rgb(226, 232, 240)); // slate-200
+            let ctrl = lparam as HWND;
+            let is_guide = if let Ok(g) = SETTINGS_STATE.lock() {
+                g.as_ref().map(|s| s.ctrl_guide == ctrl).unwrap_or(false)
+            } else {
+                false
+            };
+            SetTextColor(
+                hdc,
+                if is_guide {
+                    rgb(148, 197, 235) // soft ice-cyan guide text
+                } else {
+                    rgb(226, 232, 240)
+                },
+            );
             SetBkMode(hdc, TRANSPARENT as i32);
             if let Ok(guard) = SETTINGS_STATE.lock() {
                 if let Some(st) = guard.as_ref() {
@@ -481,7 +631,7 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             let hdc = wparam as HDC;
-            SetTextColor(hdc, rgb(248, 250, 252)); // slate-50
+            SetTextColor(hdc, rgb(248, 250, 252));
             SetBkColor(hdc, rgb(13, 18, 32));
             if let Ok(guard) = SETTINGS_STATE.lock() {
                 if let Some(st) = guard.as_ref() {
@@ -511,6 +661,17 @@ unsafe extern "system" fn settings_wnd_proc(
                 return 0;
             }
 
+            if id == IDC_OFFLINE_MODEL && notif == CBN_SELCHANGE {
+                if let Ok(mut guard) = SETTINGS_STATE.lock() {
+                    if let Some(st) = guard.as_mut() {
+                        st.cfg.offline_model =
+                            OfflineModel::from_index(combo_get_sel(st.ctrl_offline_model));
+                        populate_provider_fields(st, Provider::BuiltInFree);
+                    }
+                }
+                return 0;
+            }
+
             if id == IDC_SHOW_KEY {
                 if let Ok(mut guard) = SETTINGS_STATE.lock() {
                     if let Some(st) = guard.as_mut() {
@@ -526,23 +687,69 @@ unsafe extern "system" fn settings_wnd_proc(
             }
 
             if id == IDC_GET_KEY {
-                let url = if let Ok(guard) = SETTINGS_STATE.lock() {
-                    match guard.as_ref().map(|s| s.active_provider).unwrap_or(Provider::Groq) {
-                        Provider::Groq => "https://console.groq.com/keys",
-                        Provider::Gemini => "https://aistudio.google.com/apikey",
-                        Provider::CustomOpenAi => "https://github.com/ggml-org/whisper.cpp",
+                let (prov, model, btn_hwnd) = if let Ok(guard) = SETTINGS_STATE.lock() {
+                    if let Some(st) = guard.as_ref() {
+                        (
+                            st.active_provider,
+                            OfflineModel::from_index(combo_get_sel(st.ctrl_offline_model)),
+                            st.ctrl_get_key,
+                        )
+                    } else {
+                        (Provider::BuiltInFree, OfflineModel::SmallQ5, std::ptr::null_mut())
                     }
                 } else {
-                    "https://console.groq.com/keys"
+                    (Provider::BuiltInFree, OfflineModel::SmallQ5, std::ptr::null_mut())
                 };
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    to_wide("open").as_ptr(),
-                    to_wide(url).as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    SW_SHOW,
-                );
+
+                if prov == Provider::BuiltInFree {
+                    if offline::is_ready(model) {
+                        let dir = offline::offline_dir();
+                        ShellExecuteW(
+                            std::ptr::null_mut(),
+                            to_wide("open").as_ptr(),
+                            to_wide(&dir.to_string_lossy()).as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            SW_SHOW,
+                        );
+                    } else {
+                        // Trigger background pre-download with live button progress
+                        set_window_text(btn_hwnd, "Downloading Offline AI... 0%");
+                        InvalidateRect(btn_hwnd, std::ptr::null(), 1);
+                        let btn_raw = btn_hwnd as isize;
+                        std::thread::spawn(move || {
+                            let res = offline::ensure_installed(model, |status| {
+                                let label = format!("Downloading Offline AI... ({status})");
+                                set_window_text(btn_raw as HWND, &label);
+                                InvalidateRect(btn_raw as HWND, std::ptr::null(), 1);
+                            });
+                            let done_label = match res {
+                                Ok(()) => "Offline AI Installed & Ready ✓ (Open Folder)".to_string(),
+                                Err(e) => format!("Download error: {e}"),
+                            };
+                            set_window_text(btn_raw as HWND, &done_label);
+                            InvalidateRect(btn_raw as HWND, std::ptr::null(), 1);
+                        });
+                    }
+                    return 0;
+                }
+
+                let url = match prov {
+                    Provider::Groq => "https://console.groq.com/keys",
+                    Provider::Gemini => "https://aistudio.google.com/apikey",
+                    Provider::CustomOpenAi => "https://github.com/ggml-org/whisper.cpp",
+                    Provider::BuiltInFree => "",
+                };
+                if !url.is_empty() {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        to_wide("open").as_ptr(),
+                        to_wide(url).as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        SW_SHOW,
+                    );
+                }
                 return 0;
             }
 
@@ -552,6 +759,8 @@ unsafe extern "system" fn settings_wnd_proc(
                     if let Some(st) = guard.as_mut() {
                         stash_provider_fields(st);
                         st.cfg.provider = st.active_provider;
+                        st.cfg.offline_model =
+                            OfflineModel::from_index(combo_get_sel(st.ctrl_offline_model));
                         st.cfg.language = Language::from_index(combo_get_sel(st.ctrl_language));
                         st.cfg.hotkey = HotkeyPreset::from_index(combo_get_sel(st.ctrl_hotkey));
                         st.cfg.auto_start = is_checked(st.ctrl_autostart);
@@ -586,6 +795,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 if let Some(st) = guard.take() {
                     DeleteObject(st.font_normal as _);
                     DeleteObject(st.font_bold as _);
+                    DeleteObject(st.font_small as _);
                     DeleteObject(st.font_title as _);
                     DeleteObject(st.font_sub as _);
                     DeleteObject(st.brush_card as _);
@@ -599,8 +809,6 @@ unsafe extern "system" fn settings_wnd_proc(
     }
 }
 
-/// Paints the macOS Liquid Glass backdrop: transparent DWM-reactive base,
-/// subtle luminous aurora tint, and 3 frosted glass cards with specular highlights.
 unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
@@ -626,11 +834,10 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
     let old_bm = SelectObject(mem_dc, hbm as _);
     let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u32, (w * h) as usize);
 
-    // Three frosted glass cards matching our control layout
     let cards: [(f32, f32, f32, f32); 3] = [
-        (20.0, 64.0, (w - 20) as f32, 258.0),  // Speech Engine & API Key
-        (20.0, 270.0, (w - 20) as f32, 354.0), // Language & Hotkey
-        (20.0, 366.0, (w - 20) as f32, 492.0), // Preferences
+        (20.0, 64.0, (w - 20) as f32, 336.0),  // Speech Engine, Free Link, Guide & Model
+        (20.0, 348.0, (w - 20) as f32, 430.0), // Language & Hotkey
+        (20.0, 442.0, (w - 20) as f32, 568.0), // Preferences
     ];
 
     for y in 0..h {
@@ -639,13 +846,11 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
         for x in 0..w {
             let fx = x as f32;
 
-            // Subtle translucent dark glass sheet so live desktop Acrylic blur shines through
             let mut r = 0.05f32;
             let mut g = 0.07f32;
             let mut b = 0.12f32;
             let mut a = 0.42f32;
 
-            // Soft ambient cyan-violet refraction glow near header (Svara signature)
             let d1 = ((fx - 46.0).powi(2) + (fy - 26.0).powi(2)).sqrt();
             if d1 < 180.0 {
                 let f = (1.0 - d1 / 180.0).powf(2.2) * 0.24;
@@ -663,7 +868,6 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
                 a = (a + f * 0.35).min(0.95);
             }
 
-            // Frosted Liquid Glass Cards
             for &(x0, y0, x1, y1) in &cards {
                 let cx = (x0 + x1) * 0.5;
                 let cy = (y0 + y1) * 0.5;
@@ -676,20 +880,17 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
 
                 if d < 1.2 {
                     let inside = (1.0 - d).clamp(0.0, 1.0);
-                    // Frosted dark glass fill (#141B2D) matching WM_CTLCOLORSTATIC
                     r = r * (1.0 - inside * 0.85) + (20.0 / 255.0) * (inside * 0.85);
                     g = g * (1.0 - inside * 0.85) + (27.0 / 255.0) * (inside * 0.85);
                     b = b * (1.0 - inside * 0.85) + (45.0 / 255.0) * (inside * 0.85);
                     a = (a + inside * 0.44).min(0.88);
 
-                    // Top-edge specular sheen inside each card
                     let top_f = (1.0 - ((fy - y0) / 28.0).clamp(0.0, 1.0)).powf(2.0);
                     let sheen = top_f * 0.09 * inside;
                     r += sheen;
                     g += sheen * 1.05;
                     b += sheen * 1.12;
 
-                    // Crisp luminous 1px liquid glass border
                     let rim = (1.0 - (d + 0.6).abs() / 1.1).clamp(0.0, 1.0);
                     if rim > 0.0 {
                         let rim_a = rim * (0.20 + top_f * 0.25);
@@ -710,7 +911,6 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
         }
     }
 
-    // Header title & subtitle rendered cleanly onto the ARGB surface
     let (font_title, font_sub) = if let Ok(g) = SETTINGS_STATE.lock() {
         g.as_ref()
             .map(|s| (s.font_title, s.font_sub))
@@ -735,7 +935,7 @@ unsafe fn paint_liquid_glass_background(hwnd: HWND, hdc: HDC) {
             pixels,
             w,
             h,
-            "Liquid Glass Push-to-Talk Voice-to-Text · Sinhala & English",
+            "Free Install-and-Play Voice-to-Text · Sinhala & English · Liquid Glass",
             font_sub,
             RECT { left: 26, top: 37, right: w - 24, bottom: 56 },
             (0.58, 0.72, 0.86),
@@ -824,14 +1024,12 @@ unsafe fn draw_header_text_argb(
     DeleteDC(text_dc);
 }
 
-/// Owner-drawn sleek rounded macOS Liquid Glass buttons.
 unsafe fn draw_liquid_glass_button(dis: &DRAWITEMSTRUCT) {
     let hdc = dis.hDC;
     let rc = dis.rcItem;
     let id = dis.CtlID as isize;
     let pressed = (dis.itemState & ODS_SELECTED) != 0;
 
-    // Clear button background to match dark glass surface
     let bg_fill = CreateSolidBrush(rgb(20, 27, 45));
     FillRect(hdc, &rc, bg_fill);
     DeleteObject(bg_fill as _);

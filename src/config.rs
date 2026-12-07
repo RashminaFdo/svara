@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Provider {
+    BuiltInFree,
     Groq,
     Gemini,
     CustomOpenAi,
@@ -12,25 +13,83 @@ pub enum Provider {
 impl Provider {
     pub fn display_name(self) -> &'static str {
         match self {
-            Provider::Groq => "Groq Whisper (Free & Ultra-Fast)",
-            Provider::Gemini => "Google Gemini (Free & Best Sinhala)",
+            Provider::BuiltInFree => "Built-in Free AI (No API Key · Offline)",
+            Provider::Groq => "Groq Whisper (Free API Key · Ultra-Fast)",
+            Provider::Gemini => "Google Gemini (Free API Key · Best Sinhala)",
             Provider::CustomOpenAi => "Custom OpenAI-Compatible Endpoint",
         }
     }
 
     pub fn from_index(idx: usize) -> Self {
         match idx {
-            0 => Provider::Groq,
-            1 => Provider::Gemini,
+            0 => Provider::BuiltInFree,
+            1 => Provider::Groq,
+            2 => Provider::Gemini,
             _ => Provider::CustomOpenAi,
         }
     }
 
     pub fn to_index(self) -> usize {
         match self {
-            Provider::Groq => 0,
-            Provider::Gemini => 1,
-            Provider::CustomOpenAi => 2,
+            Provider::BuiltInFree => 0,
+            Provider::Groq => 1,
+            Provider::Gemini => 2,
+            Provider::CustomOpenAi => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OfflineModel {
+    SmallQ5,
+    LargeTurboQ5,
+    BaseQ5,
+}
+
+impl OfflineModel {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            OfflineModel::SmallQ5 => "Small Q5 — 190 MB (Balanced Sinhala + English)",
+            OfflineModel::LargeTurboQ5 => "Large v3 Turbo Q5 — 574 MB (Best Offline Sinhala)",
+            OfflineModel::BaseQ5 => "Base Q5 — 59 MB (Ultra-Fast / Lightest)",
+        }
+    }
+
+    pub fn filename(self) -> &'static str {
+        match self {
+            OfflineModel::SmallQ5 => "ggml-small-q5_1.bin",
+            OfflineModel::LargeTurboQ5 => "ggml-large-v3-turbo-q5_0.bin",
+            OfflineModel::BaseQ5 => "ggml-base-q5_1.bin",
+        }
+    }
+
+    pub fn download_url(self) -> &'static str {
+        match self {
+            OfflineModel::SmallQ5 => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"
+            }
+            OfflineModel::LargeTurboQ5 => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
+            }
+            OfflineModel::BaseQ5 => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"
+            }
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            0 => OfflineModel::SmallQ5,
+            1 => OfflineModel::LargeTurboQ5,
+            _ => OfflineModel::BaseQ5,
+        }
+    }
+
+    pub fn to_index(self) -> usize {
+        match self {
+            OfflineModel::SmallQ5 => 0,
+            OfflineModel::LargeTurboQ5 => 1,
+            OfflineModel::BaseQ5 => 2,
         }
     }
 }
@@ -45,9 +104,9 @@ pub enum Language {
 impl Language {
     pub fn short_label(self) -> &'static str {
         match self {
-            Language::Auto => "Auto (SI+EN)",
-            Language::Sinhala => "සිංහල (SI)",
-            Language::English => "English (EN)",
+            Language::Auto => "Auto · SI/EN",
+            Language::Sinhala => "සිංහල",
+            Language::English => "English",
         }
     }
 
@@ -117,6 +176,7 @@ impl HotkeyPreset {
 #[serde(default)]
 pub struct AppConfig {
     pub provider: Provider,
+    pub offline_model: OfflineModel,
     pub groq_api_key: String,
     pub groq_model: String,
     pub gemini_api_key: String,
@@ -135,7 +195,8 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            provider: Provider::Groq,
+            provider: Provider::BuiltInFree,
+            offline_model: OfflineModel::SmallQ5,
             groq_api_key: String::new(),
             groq_model: "whisper-large-v3-turbo".to_string(),
             gemini_api_key: String::new(),
@@ -184,6 +245,7 @@ impl AppConfig {
 
     pub fn has_active_credentials(&self) -> bool {
         match self.provider {
+            Provider::BuiltInFree => true, // Zero API keys required!
             Provider::Groq => !self.groq_api_key.trim().is_empty(),
             Provider::Gemini => !self.gemini_api_key.trim().is_empty(),
             Provider::CustomOpenAi => !self.custom_endpoint.trim().is_empty(),
