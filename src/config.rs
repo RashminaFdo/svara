@@ -4,92 +4,46 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Provider {
-    BuiltInFree,
     Groq,
     Gemini,
+    Deepgram,
     CustomOpenAi,
 }
 
 impl Provider {
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Provider::Groq => "Groq",
+            Provider::Gemini => "Gemini",
+            Provider::Deepgram => "Deepgram",
+            Provider::CustomOpenAi => "Custom",
+        }
+    }
+
     pub fn display_name(self) -> &'static str {
         match self {
-            Provider::BuiltInFree => "Built-in Free AI (No API Key · Offline)",
-            Provider::Groq => "Groq Whisper (Free API Key · Ultra-Fast)",
-            Provider::Gemini => "Google Gemini (Free API Key · Best Sinhala)",
-            Provider::CustomOpenAi => "Custom OpenAI-Compatible Endpoint",
+            Provider::Groq => "Groq Whisper (Free · ~300ms)",
+            Provider::Gemini => "Google Gemini (Free · Best Sinhala)",
+            Provider::Deepgram => "Deepgram Nova ($200 Free · ~300ms)",
+            Provider::CustomOpenAi => "Custom OpenAI-Compatible",
         }
     }
 
     pub fn from_index(idx: usize) -> Self {
         match idx {
-            0 => Provider::BuiltInFree,
-            1 => Provider::Groq,
-            2 => Provider::Gemini,
+            0 => Provider::Groq,
+            1 => Provider::Gemini,
+            2 => Provider::Deepgram,
             _ => Provider::CustomOpenAi,
         }
     }
 
     pub fn to_index(self) -> usize {
         match self {
-            Provider::BuiltInFree => 0,
-            Provider::Groq => 1,
-            Provider::Gemini => 2,
+            Provider::Groq => 0,
+            Provider::Gemini => 1,
+            Provider::Deepgram => 2,
             Provider::CustomOpenAi => 3,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OfflineModel {
-    SmallQ5,
-    LargeTurboQ5,
-    BaseQ5,
-}
-
-impl OfflineModel {
-    pub fn display_name(self) -> &'static str {
-        match self {
-            OfflineModel::SmallQ5 => "Small Q5 — 190 MB (Balanced Sinhala + English)",
-            OfflineModel::LargeTurboQ5 => "Large v3 Turbo Q5 — 574 MB (Best Offline Sinhala)",
-            OfflineModel::BaseQ5 => "Base Q5 — 59 MB (Ultra-Fast / Lightest)",
-        }
-    }
-
-    pub fn filename(self) -> &'static str {
-        match self {
-            OfflineModel::SmallQ5 => "ggml-small-q5_1.bin",
-            OfflineModel::LargeTurboQ5 => "ggml-large-v3-turbo-q5_0.bin",
-            OfflineModel::BaseQ5 => "ggml-base-q5_1.bin",
-        }
-    }
-
-    pub fn download_url(self) -> &'static str {
-        match self {
-            OfflineModel::SmallQ5 => {
-                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"
-            }
-            OfflineModel::LargeTurboQ5 => {
-                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
-            }
-            OfflineModel::BaseQ5 => {
-                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"
-            }
-        }
-    }
-
-    pub fn from_index(idx: usize) -> Self {
-        match idx {
-            0 => OfflineModel::SmallQ5,
-            1 => OfflineModel::LargeTurboQ5,
-            _ => OfflineModel::BaseQ5,
-        }
-    }
-
-    pub fn to_index(self) -> usize {
-        match self {
-            OfflineModel::SmallQ5 => 0,
-            OfflineModel::LargeTurboQ5 => 1,
-            OfflineModel::BaseQ5 => 2,
         }
     }
 }
@@ -140,12 +94,12 @@ pub enum HotkeyPreset {
 impl HotkeyPreset {
     pub fn display_name(self) -> &'static str {
         match self {
-            HotkeyPreset::RightAlt => "Right Alt (Recommended)",
+            HotkeyPreset::RightAlt => "Right Alt",
             HotkeyPreset::RightCtrl => "Right Ctrl",
             HotkeyPreset::CtrlSpace => "Ctrl + Space",
             HotkeyPreset::AltSpace => "Alt + Space",
             HotkeyPreset::F9 => "F9",
-            HotkeyPreset::CapsLock => "Caps Lock (Hold)",
+            HotkeyPreset::CapsLock => "Caps Lock",
         }
     }
 
@@ -176,11 +130,12 @@ impl HotkeyPreset {
 #[serde(default)]
 pub struct AppConfig {
     pub provider: Provider,
-    pub offline_model: OfflineModel,
     pub groq_api_key: String,
     pub groq_model: String,
     pub gemini_api_key: String,
     pub gemini_model: String,
+    pub deepgram_api_key: String,
+    pub deepgram_model: String,
     pub custom_endpoint: String,
     pub custom_api_key: String,
     pub custom_model: String,
@@ -195,13 +150,14 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            provider: Provider::BuiltInFree,
-            offline_model: OfflineModel::SmallQ5,
+            provider: Provider::Gemini,
             groq_api_key: String::new(),
             groq_model: "whisper-large-v3-turbo".to_string(),
             gemini_api_key: String::new(),
             gemini_model: "gemini-2.5-flash".to_string(),
-            custom_endpoint: "http://127.0.0.1:8080/v1/audio/transcriptions".to_string(),
+            deepgram_api_key: String::new(),
+            deepgram_model: "nova-2".to_string(),
+            custom_endpoint: "https://api.openai.com/v1/audio/transcriptions".to_string(),
             custom_api_key: String::new(),
             custom_model: "whisper-1".to_string(),
             language: Language::Auto,
@@ -245,9 +201,9 @@ impl AppConfig {
 
     pub fn has_active_credentials(&self) -> bool {
         match self.provider {
-            Provider::BuiltInFree => true, // Zero API keys required!
             Provider::Groq => !self.groq_api_key.trim().is_empty(),
             Provider::Gemini => !self.gemini_api_key.trim().is_empty(),
+            Provider::Deepgram => !self.deepgram_api_key.trim().is_empty(),
             Provider::CustomOpenAi => !self.custom_endpoint.trim().is_empty(),
         }
     }

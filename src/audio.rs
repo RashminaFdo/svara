@@ -112,8 +112,30 @@ impl AudioRecorder {
 
         let duration_secs = pcm.len() as f32 / SAMPLE_RATE as f32;
         let rms = compute_rms(&pcm);
-        let wav = encode_wav(&pcm);
+        let trimmed = trim_silence(&pcm);
+        let wav = encode_wav(trimmed);
         Ok((wav, duration_secs, rms))
+    }
+}
+
+/// Strips dead silence from the start and end (keeping 120ms padding) so cloud uploads are tiny & fast.
+fn trim_silence(samples: &[i16]) -> &[i16] {
+    if samples.len() < 3200 {
+        return samples;
+    }
+    const THRESH: i16 = 380;
+    const PAD: usize = 1920; // 120ms at 16kHz
+    let first = samples.iter().position(|&s| s.abs() > THRESH).unwrap_or(0);
+    let last = samples
+        .iter()
+        .rposition(|&s| s.abs() > THRESH)
+        .unwrap_or(samples.len() - 1);
+    let start = first.saturating_sub(PAD);
+    let end = (last + PAD).min(samples.len());
+    if end > start {
+        &samples[start..end]
+    } else {
+        samples
     }
 }
 

@@ -33,12 +33,12 @@ Typing in **Sinhala (සිංහල)**, **English**, or mixing both (**Singlish
 
 - **Ultra-Low Resource Footprint** — Written in pure Rust + native Win32 (`windows-sys`, `winmm`, GDI, Schannel). Zero async runtime threads when idle, zero WebView2/Electron, and automatic working-set trimming so it stays tiny in the background alongside Android Studio or Docker.
 - **Sinhala, English & Auto Code-Switching** — Instantly switch between `Auto (SI+EN)`, `සිංහල (Sinhala)`, and `English` directly from the system tray menu.
-- **100% Free Install-and-Play (No API Key Needed by Default!)**:
-  - **Built-in Free Offline AI (Default)** — Zero API keys, zero accounts, works completely offline for Sinhala & English! Automatically downloads the open-source Whisper AI once on first use, runs **on-demand at low priority (`BELOW_NORMAL`) with capped threads**, and exits immediately after pasting so **0 MB of AI RAM** stays in memory when idle alongside Android Studio.
-  - **Optional Free Cloud Engines (with built-in step-by-step links & guides in Settings)**:
-    - **Groq Whisper (`whisper-large-v3-turbo`)** — Free tier (no credit card), ~200ms ultra-fast speed.
-    - **Google Gemini (`gemini-2.5-flash`)** — Free tier via Google AI Studio, industry-leading Sinhala & Singlish code-switching accuracy.
-    - **Custom OpenAI-Compatible Endpoint** — Point Svara to any local or custom server.
+- **Sub-Second Free Cloud Speech Engines (0 MB Local Model RAM)**:
+  - **Google Gemini (`gemini-2.5-flash` with `thinkingBudget: 0`)** — Free tier via Google AI Studio, ~400–700ms latency, industry-leading Sinhala (සිංහල) & Singlish code-switching accuracy.
+  - **Groq Whisper (`whisper-large-v3-turbo`)** — Free tier (no credit card), ~200–400ms ultra-fast speed.
+  - **Deepgram Nova (`nova-2`)** — \$200 free credit, ~300ms latency.
+  - **Custom OpenAI-Compatible Endpoint** — Point Svara to OpenAI or any compatible `/v1/audio/transcriptions` server.
+- **Persistent TLS Keep-Alive & Automatic Silence Trimming** — Strips leading/trailing silence before uploading and reuses warm TLS connections so pasting finishes in under a second.
 - **macOS Liquid Glass UI Everywhere** — Both the **Settings window** and the **floating AI voice pill** use real-time Windows DWM Acrylic frosted glass that dynamically blurs and refracts whatever app or wallpaper is behind them, complete with specular glass highlights and luminous rims.
 - **60fps Audio-Reactive AI Voice Orb & Liquid Waveform** — Appears only when you hold your hotkey. Features a Grok/Siri-inspired glowing plasma orb and 9-bar vocal-formant liquid waveform that expands, blooms, and surges in real time with your voice pitch and loudness — completely click-through and focus-safe.
 - **Subtle Synthesized Audio Chimes** — Soft start/stop tones generated in-memory (no external audio files).
@@ -51,7 +51,7 @@ Typing in **Sinhala (සිංහල)**, **English**, or mixing both (**Singlish
 ## Installation
 
 ### Option 1: Windows Installer (Recommended)
-1. Download **`Svara-Setup-1.2.0.exe`** from the [Releases](https://github.com/RashminaFdo/svara/releases) page.
+1. Download **`Svara-Setup-2.0.0.exe`** from the [Releases](https://github.com/RashminaFdo/svara/releases) page.
 2. Run the installer (no administrator privileges required).
 3. Launch **Svara** — it appears in your system tray!
 

@@ -20,10 +20,10 @@ pub const ID_LANG_AUTO: usize = 1001;
 pub const ID_LANG_SINHALA: usize = 1002;
 pub const ID_LANG_ENGLISH: usize = 1003;
 
-pub const ID_PROV_BUILTIN: usize = 1009;
 pub const ID_PROV_GROQ: usize = 1010;
 pub const ID_PROV_GEMINI: usize = 1011;
-pub const ID_PROV_CUSTOM: usize = 1012;
+pub const ID_PROV_DEEPGRAM: usize = 1012;
+pub const ID_PROV_CUSTOM: usize = 1013;
 
 pub const ID_SETTINGS: usize = 1020;
 pub const ID_AUTOSTART: usize = 1021;
@@ -103,8 +103,8 @@ impl TrayIcon {
             }
 
             let header = format!(
-                "Svara v1.2  •  Hold {}",
-                cfg.hotkey.display_name().replace(" (Recommended)", "")
+                "Svara v2.0  •  Hold {}",
+                cfg.hotkey.display_name()
             );
             AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, to_wide(&header).as_ptr());
             AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
@@ -135,27 +135,27 @@ impl TrayIcon {
             let prov_menu = CreatePopupMenu();
             AppendMenuW(
                 prov_menu,
-                MF_STRING | if cfg.provider == Provider::BuiltInFree { MF_CHECKED } else { 0 },
-                ID_PROV_BUILTIN,
-                to_wide("Built-in Free AI (No API Key · Offline)").as_ptr(),
-            );
-            AppendMenuW(
-                prov_menu,
                 MF_STRING | if cfg.provider == Provider::Groq { MF_CHECKED } else { 0 },
                 ID_PROV_GROQ,
-                to_wide("Groq Whisper (Free API Key · Ultra-Fast)").as_ptr(),
+                to_wide("Groq Whisper (Free · ~300ms)").as_ptr(),
             );
             AppendMenuW(
                 prov_menu,
                 MF_STRING | if cfg.provider == Provider::Gemini { MF_CHECKED } else { 0 },
                 ID_PROV_GEMINI,
-                to_wide("Google Gemini (Free API Key · Best Sinhala)").as_ptr(),
+                to_wide("Google Gemini (Free · Best Sinhala)").as_ptr(),
+            );
+            AppendMenuW(
+                prov_menu,
+                MF_STRING | if cfg.provider == Provider::Deepgram { MF_CHECKED } else { 0 },
+                ID_PROV_DEEPGRAM,
+                to_wide("Deepgram Nova ($200 Free · ~300ms)").as_ptr(),
             );
             AppendMenuW(
                 prov_menu,
                 MF_STRING | if cfg.provider == Provider::CustomOpenAi { MF_CHECKED } else { 0 },
                 ID_PROV_CUSTOM,
-                to_wide("Custom Endpoint (Local / OpenAI)").as_ptr(),
+                to_wide("Custom Endpoint (OpenAI-Compatible)").as_ptr(),
             );
             AppendMenuW(
                 hmenu,

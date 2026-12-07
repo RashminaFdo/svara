@@ -6,7 +6,6 @@ mod config;
 mod glass;
 mod hotkey;
 mod memory;
-mod offline;
 mod overlay;
 mod paste;
 mod settings_ui;
@@ -25,7 +24,7 @@ use std::sync::Mutex;
 use std::thread;
 use tray::{
     TrayIcon, ID_AUTOSTART, ID_HISTORY_BASE, ID_LANG_AUTO, ID_LANG_ENGLISH, ID_LANG_SINHALA,
-    ID_PROV_BUILTIN, ID_PROV_CUSTOM, ID_PROV_GEMINI, ID_PROV_GROQ, ID_QUIT, ID_SETTINGS,
+    ID_PROV_CUSTOM, ID_PROV_DEEPGRAM, ID_PROV_GEMINI, ID_PROV_GROQ, ID_QUIT, ID_SETTINGS,
     WM_APP_TRAY,
 };
 use windows_sys::Win32::Foundation::{
@@ -44,11 +43,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const WM_APP_STT_DONE: u32 = WM_APP + 15;
-const WM_APP_STT_PROGRESS: u32 = WM_APP + 16;
 const TIMER_TRIM_MEM: usize = 901;
 
 static STT_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
-static STT_PROGRESS: Mutex<Option<String>> = Mutex::new(None);
 
 struct AppState {
     hwnd: HWND,
@@ -70,7 +67,6 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 fn main() {
-    // Prevent multiple instances
     let mutex_name = to_wide("Global\\SvaraVttSingleInstanceMutex");
     let _mutex = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -140,6 +136,9 @@ fn main() {
     let overlay = FloatingOverlay::create().ok();
     let hook = HotkeyHook::install(hwnd, cfg.hotkey).ok();
 
+    let needs_setup = !cfg.has_active_credentials();
+    let cfg_for_setup = cfg.clone();
+
     APP.with(|cell| {
         *cell.borrow_mut() = Some(AppState {
             hwnd,
@@ -153,10 +152,12 @@ fn main() {
         });
     });
 
-    // Install-and-play: never force Settings open on startup!
-    // Trim working set after Windows finishes tray registration.
-    unsafe {
-        SetTimer(hwnd, TIMER_TRIM_MEM, 1200, None);
+    if needs_setup {
+        settings_ui::open_settings(hwnd, cfg_for_setup);
+    } else {
+        unsafe {
+            SetTimer(hwnd, TIMER_TRIM_MEM, 1200, None);
+        }
     }
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -190,11 +191,14 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                 });
             } else if ev == WM_LBUTTONDBLCLK {
-                APP.with(|cell| {
-                    if let Some(app) = cell.borrow().as_ref() {
-                        settings_ui::open_settings(app.hwnd, app.cfg.clone());
-                    }
+                let open_args = APP.with(|cell| {
+                    cell.borrow()
+                        .as_ref()
+                        .map(|app| (app.hwnd, app.cfg.clone()))
                 });
+                if let Some((h, c)) = open_args {
+                    settings_ui::open_settings(h, c);
+                }
             }
             0
         }
@@ -209,20 +213,6 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_APP_HOTKEY_UP => {
             handle_hotkey_up();
-            0
-        }
-        WM_APP_STT_PROGRESS => {
-            if let Some(status_text) = STT_PROGRESS.lock().ok().and_then(|mut s| s.take()) {
-                APP.with(|cell| {
-                    if let Some(app) = cell.borrow().as_ref() {
-                        if app.cfg.show_overlay {
-                            if let Some(ov) = &app.overlay {
-                                ov.show(OverlayStatus::Transcribing, &status_text, None);
-                            }
-                        }
-                    }
-                });
-            }
             0
         }
         WM_APP_STT_DONE => {
@@ -262,6 +252,9 @@ unsafe extern "system" fn main_wnd_proc(
 }
 
 fn handle_menu_command(id: usize) {
+    let mut open_settings_args: Option<(HWND, AppConfig)> = None;
+    let mut should_quit: Option<HWND> = None;
+
     APP.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(app) = borrow.as_mut() else { return };
@@ -288,22 +281,25 @@ fn handle_menu_command(id: usize) {
                     t.update_tooltip(&app.cfg, "Ready");
                 }
             }
-            ID_PROV_BUILTIN => {
-                app.cfg.provider = Provider::BuiltInFree;
-                let _ = app.cfg.save();
-            }
             ID_PROV_GROQ => {
                 app.cfg.provider = Provider::Groq;
                 let _ = app.cfg.save();
                 if !app.cfg.has_active_credentials() {
-                    settings_ui::open_settings(app.hwnd, app.cfg.clone());
+                    open_settings_args = Some((app.hwnd, app.cfg.clone()));
                 }
             }
             ID_PROV_GEMINI => {
                 app.cfg.provider = Provider::Gemini;
                 let _ = app.cfg.save();
                 if !app.cfg.has_active_credentials() {
-                    settings_ui::open_settings(app.hwnd, app.cfg.clone());
+                    open_settings_args = Some((app.hwnd, app.cfg.clone()));
+                }
+            }
+            ID_PROV_DEEPGRAM => {
+                app.cfg.provider = Provider::Deepgram;
+                let _ = app.cfg.save();
+                if !app.cfg.has_active_credentials() {
+                    open_settings_args = Some((app.hwnd, app.cfg.clone()));
                 }
             }
             ID_PROV_CUSTOM => {
@@ -316,11 +312,11 @@ fn handle_menu_command(id: usize) {
                 let _ = app.cfg.save();
             }
             ID_SETTINGS => {
-                settings_ui::open_settings(app.hwnd, app.cfg.clone());
+                open_settings_args = Some((app.hwnd, app.cfg.clone()));
             }
-            ID_QUIT => unsafe {
-                DestroyWindow(app.hwnd);
-            },
+            ID_QUIT => {
+                should_quit = Some(app.hwnd);
+            }
             x if x >= ID_HISTORY_BASE && x < ID_HISTORY_BASE + 20 => {
                 let idx = x - ID_HISTORY_BASE;
                 if let Some(text) = app.history.get(idx) {
@@ -335,9 +331,20 @@ fn handle_menu_command(id: usize) {
             _ => {}
         }
     });
+
+    if let Some((h, c)) = open_settings_args {
+        settings_ui::open_settings(h, c);
+    }
+    if let Some(h) = should_quit {
+        unsafe {
+            DestroyWindow(h);
+        }
+    }
 }
 
 fn handle_hotkey_down() {
+    let mut open_settings_args: Option<(HWND, AppConfig)> = None;
+
     APP.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(app) = borrow.as_mut() else { return };
@@ -349,13 +356,13 @@ fn handle_hotkey_down() {
         if !app.cfg.has_active_credentials() {
             if app.cfg.show_overlay {
                 if let Some(ov) = &app.overlay {
-                    ov.show(OverlayStatus::Error, "Set API Key", Some(2200));
+                    ov.show(OverlayStatus::Error, "Set API Key in Settings", Some(2200));
                 }
             }
             if app.cfg.play_chime {
                 audio::play_chime_error();
             }
-            settings_ui::open_settings(app.hwnd, app.cfg.clone());
+            open_settings_args = Some((app.hwnd, app.cfg.clone()));
             return;
         }
 
@@ -386,6 +393,10 @@ fn handle_hotkey_down() {
             }
         }
     });
+
+    if let Some((h, c)) = open_settings_args {
+        settings_ui::open_settings(h, c);
+    }
 }
 
 fn handle_hotkey_up() {
@@ -403,7 +414,7 @@ fn handle_hotkey_up() {
 
         match rec.stop() {
             Ok((wav_bytes, duration_secs, rms)) => {
-                if duration_secs < 0.25 || rms < 0.002 {
+                if duration_secs < 0.22 || rms < 0.002 {
                     if let Some(ov) = &app.overlay {
                         ov.hide();
                     }
@@ -427,14 +438,7 @@ fn handle_hotkey_up() {
                 let cfg_clone = app.cfg.clone();
                 let hwnd_raw = app.hwnd as isize;
                 thread::spawn(move || {
-                    let res = stt::transcribe(&cfg_clone, &wav_bytes, |status| {
-                        if let Ok(mut slot) = STT_PROGRESS.lock() {
-                            *slot = Some(status.to_string());
-                        }
-                        unsafe {
-                            PostMessageW(hwnd_raw as HWND, WM_APP_STT_PROGRESS, 0, 0);
-                        }
-                    });
+                    let res = stt::transcribe(&cfg_clone, &wav_bytes);
                     if let Ok(mut slot) = STT_RESULT.lock() {
                         *slot = Some(res);
                     }

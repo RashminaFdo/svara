@@ -1,8 +1,20 @@
 use crate::config::{AppConfig, Language, Provider};
-use crate::offline;
 use base64::Engine;
 use serde::Deserialize;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+// Persistent HTTP agent with TLS keep-alive -> eliminates ~250ms handshake overhead per dictation!
+static HTTP_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+fn agent() -> &'static ureq::Agent {
+    HTTP_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(6))
+            .timeout_read(Duration::from_secs(18))
+            .build()
+    })
+}
 
 #[derive(Deserialize)]
 struct WhisperResponse {
@@ -29,12 +41,28 @@ struct GeminiPart {
     text: Option<String>,
 }
 
-pub fn transcribe<F>(cfg: &AppConfig, wav_bytes: &[u8], on_status: F) -> Result<String, String>
-where
-    F: FnMut(&str),
-{
+#[derive(Deserialize)]
+struct DeepgramResponse {
+    results: Option<DeepgramResults>,
+}
+
+#[derive(Deserialize)]
+struct DeepgramResults {
+    channels: Option<Vec<DeepgramChannel>>,
+}
+
+#[derive(Deserialize)]
+struct DeepgramChannel {
+    alternatives: Option<Vec<DeepgramAlt>>,
+}
+
+#[derive(Deserialize)]
+struct DeepgramAlt {
+    transcript: Option<String>,
+}
+
+pub fn transcribe(cfg: &AppConfig, wav_bytes: &[u8]) -> Result<String, String> {
     match cfg.provider {
-        Provider::BuiltInFree => offline::transcribe_offline(cfg, wav_bytes, on_status),
         Provider::Groq => transcribe_openai_compat(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             cfg.groq_api_key.trim(),
@@ -57,6 +85,16 @@ where
             cfg.language,
             wav_bytes,
         ),
+        Provider::Deepgram => transcribe_deepgram(
+            cfg.deepgram_api_key.trim(),
+            if cfg.deepgram_model.trim().is_empty() {
+                "nova-2"
+            } else {
+                cfg.deepgram_model.trim()
+            },
+            cfg.language,
+            wav_bytes,
+        ),
         Provider::CustomOpenAi => transcribe_openai_compat(
             cfg.custom_endpoint.trim(),
             cfg.custom_api_key.trim(),
@@ -67,7 +105,7 @@ where
             },
             cfg.language,
             wav_bytes,
-            "Custom endpoint",
+            "Custom",
         ),
     }
 }
@@ -81,10 +119,10 @@ fn transcribe_openai_compat(
     provider_label: &str,
 ) -> Result<String, String> {
     if url.is_empty() {
-        return Err(format!("{provider_label} URL is empty. Configure it in Settings."));
+        return Err(format!("{provider_label} URL is empty"));
     }
     if provider_label == "Groq" && api_key.is_empty() {
-        return Err("Groq API key not set. Open Settings for free key link.".to_string());
+        return Err("Set Groq API key in Settings".to_string());
     }
 
     let boundary = "----SvaraBoundary9f8e7d6c5b4a";
@@ -109,7 +147,7 @@ fn transcribe_openai_compat(
                 &mut body,
                 boundary,
                 "prompt",
-                "සිංහල භාෂාවෙන් නිවැරදිව ලියන්න.",
+                "සිංහල භාෂාවෙන් නිවැරදිව සිංහල අකුරෙන් ලියන්න.",
             );
         }
         Language::English => {
@@ -120,19 +158,14 @@ fn transcribe_openai_compat(
                 &mut body,
                 boundary,
                 "prompt",
-                "Transcribe accurately in Sinhala (සිංහල) and English.",
+                "The speaker is speaking Sinhala (සිංහල) or English. Transcribe Sinhala in Sinhala script, never Tamil.",
             );
         }
     }
 
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(25))
-        .build();
-
-    let mut req = agent
+    let mut req = agent()
         .post(url)
         .set(
             "Content-Type",
@@ -146,21 +179,21 @@ fn transcribe_openai_compat(
         ureq::Error::Status(code, r) => {
             let msg = r.into_string().unwrap_or_default();
             if code == 401 {
-                format!("{provider_label}: Invalid API key (401)")
+                format!("{provider_label}: Invalid API key")
             } else if code == 429 {
-                format!("{provider_label}: Rate limit reached (429)")
+                format!("{provider_label}: Rate limit (429)")
             } else {
                 format!("{provider_label} HTTP {code}: {}", truncate_err(&msg))
             }
         }
-        ureq::Error::Transport(t) => format!("Network error: {t}"),
+        ureq::Error::Transport(_) => "Network error — check internet".to_string(),
     })?;
 
     let parsed: WhisperResponse = resp
         .into_json()
-        .map_err(|e| format!("Invalid response JSON: {e}"))?;
+        .map_err(|e| format!("Invalid JSON: {e}"))?;
 
-    Ok(clean_transcript(&parsed.text))
+    Ok(parsed.text.trim().to_string())
 }
 
 fn transcribe_gemini(
@@ -170,7 +203,7 @@ fn transcribe_gemini(
     wav_bytes: &[u8],
 ) -> Result<String, String> {
     if api_key.is_empty() {
-        return Err("Gemini API key not set. Open Settings for free key link.".to_string());
+        return Err("Set Gemini API key in Settings".to_string());
     }
 
     let url = format!(
@@ -179,17 +212,25 @@ fn transcribe_gemini(
 
     let prompt = match language {
         Language::Sinhala => {
-            "Transcribe this audio accurately in Sinhala Unicode script (සිංහල). Output ONLY the transcribed text with natural punctuation. No explanations, no quotes, no markdown. If there is no speech, output an empty string."
+            "Transcribe this spoken audio accurately in Sinhala Unicode script (සිංහල). Never use Tamil script. Output ONLY the exact transcribed text with natural punctuation. No explanations, no quotes, no markdown. If silent, output empty string."
         }
         Language::English => {
-            "Transcribe this audio accurately in English. Output ONLY the transcribed text with natural punctuation. No explanations, no quotes, no markdown. If there is no speech, output an empty string."
+            "Transcribe this spoken audio accurately in English. Output ONLY the exact transcribed text with natural punctuation. No explanations, no quotes, no markdown. If silent, output empty string."
         }
         Language::Auto => {
-            "Transcribe this audio accurately. The speaker may speak in Sinhala (සිංහල), English, or mix both (code-switching). Write Sinhala words in Sinhala Unicode script and English words in English. Output ONLY the transcribed text with natural punctuation. No explanations, no quotes, no markdown. If there is no speech, output an empty string."
+            "Transcribe this spoken audio accurately. The speaker speaks Sinhala (සිංහල), English, or mixes both (Singlish/code-switching). Write Sinhala words in Sinhala Unicode script (never Tamil) and English words in English. Output ONLY the transcribed text with natural punctuation. No explanations or quotes."
         }
     };
 
     let b64 = base64::engine::general_purpose::STANDARD.encode(wav_bytes);
+    // thinkingBudget: 0 makes gemini-2.5-flash respond in ~400-700ms instead of 2-3 seconds!
+    let mut gen_cfg = serde_json::json!({
+        "temperature": 0.0
+    });
+    if model.contains("2.5") {
+        gen_cfg["thinkingConfig"] = serde_json::json!({ "thinkingBudget": 0 });
+    }
+
     let payload = serde_json::json!({
         "contents": [{
             "parts": [
@@ -202,17 +243,10 @@ fn transcribe_gemini(
                 }
             ]
         }],
-        "generationConfig": {
-            "temperature": 0.0
-        }
+        "generationConfig": gen_cfg
     });
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(25))
-        .build();
-
-    let resp = agent
+    let resp = agent()
         .post(&url)
         .set("Content-Type", "application/json")
         .send_json(payload)
@@ -220,14 +254,14 @@ fn transcribe_gemini(
             ureq::Error::Status(code, r) => {
                 let msg = r.into_string().unwrap_or_default();
                 if code == 400 || code == 403 {
-                    format!("Gemini API key error ({code})")
+                    "Gemini: Invalid API key".to_string()
                 } else if code == 429 {
-                    "Gemini: Rate limit reached (429)".to_string()
+                    "Gemini: Rate limit (429)".to_string()
                 } else {
                     format!("Gemini HTTP {code}: {}", truncate_err(&msg))
                 }
             }
-            ureq::Error::Transport(t) => format!("Network error: {t}"),
+            ureq::Error::Transport(_) => "Network error — check internet".to_string(),
         })?;
 
     let parsed: GeminiResponse = resp
@@ -243,7 +277,61 @@ fn transcribe_gemini(
         .and_then(|p| p.text)
         .unwrap_or_default();
 
-    Ok(clean_transcript(&text))
+    Ok(text.trim().to_string())
+}
+
+fn transcribe_deepgram(
+    api_key: &str,
+    model: &str,
+    language: Language,
+    wav_bytes: &[u8],
+) -> Result<String, String> {
+    if api_key.is_empty() {
+        return Err("Set Deepgram API key in Settings".to_string());
+    }
+
+    let lang_param = match language {
+        Language::Sinhala => "language=si",
+        Language::English => "language=en",
+        Language::Auto => "detect_language=true",
+    };
+    let url = format!(
+        "https://api.deepgram.com/v1/listen?model={model}&smart_format=true&{lang_param}"
+    );
+
+    let resp = agent()
+        .post(&url)
+        .set("Authorization", &format!("Token {api_key}"))
+        .set("Content-Type", "audio/wav")
+        .send_bytes(wav_bytes)
+        .map_err(|e| match e {
+            ureq::Error::Status(code, r) => {
+                let msg = r.into_string().unwrap_or_default();
+                if code == 401 {
+                    "Deepgram: Invalid API key".to_string()
+                } else if code == 429 {
+                    "Deepgram: Rate limit (429)".to_string()
+                } else {
+                    format!("Deepgram HTTP {code}: {}", truncate_err(&msg))
+                }
+            }
+            ureq::Error::Transport(_) => "Network error — check internet".to_string(),
+        })?;
+
+    let parsed: DeepgramResponse = resp
+        .into_json()
+        .map_err(|e| format!("Invalid Deepgram JSON: {e}"))?;
+
+    let text = parsed
+        .results
+        .and_then(|r| r.channels)
+        .and_then(|c| c.into_iter().next())
+        .and_then(|c| c.alternatives)
+        .and_then(|a| a.into_iter().next())
+        .and_then(|a| a.transcript)
+        .unwrap_or_default();
+
+    Ok(text.trim().to_string())
 }
 
 fn append_form_field(buf: &mut Vec<u8>, boundary: &str, name: &str, value: &str) {
@@ -255,14 +343,10 @@ fn append_form_field(buf: &mut Vec<u8>, boundary: &str, name: &str, value: &str)
     buf.extend_from_slice(b"\r\n");
 }
 
-fn clean_transcript(s: &str) -> String {
-    s.trim().to_string()
-}
-
 fn truncate_err(s: &str) -> String {
     let trimmed = s.trim();
-    if trimmed.len() > 80 {
-        format!("{}...", &trimmed[..80])
+    if trimmed.len() > 48 {
+        format!("{}...", &trimmed[..48])
     } else {
         trimmed.to_string()
     }

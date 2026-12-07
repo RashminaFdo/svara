@@ -2,7 +2,7 @@
 ; Builds a clean, standalone Windows Setup EXE that installs Svara per-user (no admin required)
 
 #define MyAppName "Svara"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "RashminaFdo"
 #define MyAppURL "https://github.com/RashminaFdo/svara"
 #define MyAppExeName "svara.exe"
