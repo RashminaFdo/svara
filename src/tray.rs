@@ -102,7 +102,7 @@ impl TrayIcon {
             }
 
             let header = format!(
-                "Svara v1.0  •  Hold {}",
+                "Svara v1.1  •  Hold {}",
                 cfg.hotkey.display_name().replace(" (Recommended)", "")
             );
             AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, to_wide(&header).as_ptr());

@@ -3,6 +3,7 @@
 mod audio;
 mod autostart;
 mod config;
+mod glass;
 mod hotkey;
 mod memory;
 mod overlay;
@@ -354,8 +355,7 @@ fn handle_hotkey_down() {
                 }
                 if app.cfg.show_overlay {
                     if let Some(ov) = &app.overlay {
-                        let msg = format!("Listening · {}", app.cfg.language.short_label());
-                        ov.show(OverlayStatus::Recording, &msg, None);
+                        ov.show(OverlayStatus::Recording, app.cfg.language.short_label(), None);
                     }
                 }
             }
@@ -406,7 +406,7 @@ fn handle_hotkey_up() {
                 }
                 if app.cfg.show_overlay {
                     if let Some(ov) = &app.overlay {
-                        ov.show(OverlayStatus::Transcribing, "Transcribing...", None);
+                        ov.show(OverlayStatus::Transcribing, "Thinking...", None);
                     }
                 }
 

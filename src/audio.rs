@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -11,8 +11,44 @@ use windows_sys::Win32::Media::Audio::{
 const SAMPLE_RATE: u32 = 16_000;
 const CHANNELS: u16 = 1;
 const BITS_PER_SAMPLE: u16 = 16;
-const NUM_BUFFERS: usize = 4;
-const BUFFER_SAMPLES: usize = 1_600; // 100ms per buffer at 16kHz
+// 20ms buffers at 16kHz -> ultra-responsive real-time voice reactivity for the Liquid Glass AI orb!
+const NUM_BUFFERS: usize = 8;
+const BUFFER_SAMPLES: usize = 320;
+
+pub const NUM_BANDS: usize = 7;
+
+// Live lock-free audio metering read by the 60fps overlay
+static LIVE_LEVEL_BITS: AtomicU32 = AtomicU32::new(0);
+static LIVE_BANDS_BITS: [AtomicU32; NUM_BANDS] = [
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+];
+
+/// Returns live normalized voice volume in `[0.0, 1.0]`.
+pub fn live_volume() -> f32 {
+    f32::from_bits(LIVE_LEVEL_BITS.load(Ordering::Relaxed))
+}
+
+/// Returns 7 live frequency/energy bands in `[0.0, 1.0]` for the reactive AI waveform.
+pub fn live_bands() -> [f32; NUM_BANDS] {
+    let mut out = [0.0f32; NUM_BANDS];
+    for i in 0..NUM_BANDS {
+        out[i] = f32::from_bits(LIVE_BANDS_BITS[i].load(Ordering::Relaxed));
+    }
+    out
+}
+
+pub fn reset_live_meters() {
+    LIVE_LEVEL_BITS.store(0.0f32.to_bits(), Ordering::Relaxed);
+    for b in &LIVE_BANDS_BITS {
+        b.store(0.0f32.to_bits(), Ordering::Relaxed);
+    }
+}
 
 pub struct AudioRecorder {
     stop_flag: Arc<AtomicBool>,
@@ -22,6 +58,7 @@ pub struct AudioRecorder {
 
 impl AudioRecorder {
     pub fn start() -> Result<Self, String> {
+        reset_live_meters();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let samples = Arc::new(Mutex::new(Vec::<i16>::with_capacity(SAMPLE_RATE as usize * 8)));
 
@@ -30,10 +67,7 @@ impl AudioRecorder {
 
         let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
-        let worker = thread::spawn(move || {
-            let result = record_loop(stop_clone, samples_clone, tx);
-            result
-        });
+        let worker = thread::spawn(move || record_loop(stop_clone, samples_clone, tx));
 
         match rx.recv_timeout(Duration::from_secs(2)) {
             Ok(Ok(())) => Ok(Self {
@@ -59,10 +93,17 @@ impl AudioRecorder {
         if let Some(handle) = self.worker.take() {
             match handle.join() {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => return Err(e),
-                Err(_) => return Err("Audio capture thread panicked".to_string()),
+                Ok(Err(e)) => {
+                    reset_live_meters();
+                    return Err(e);
+                }
+                Err(_) => {
+                    reset_live_meters();
+                    return Err("Audio capture thread panicked".to_string());
+                }
             }
         }
+        reset_live_meters();
 
         let pcm = {
             let mut guard = self.samples.lock().map_err(|_| "Audio lock poisoned")?;
@@ -93,14 +134,7 @@ fn record_loop(
 
     let mut hwi: HWAVEIN = std::ptr::null_mut();
     let open_res = unsafe {
-        waveInOpen(
-            &mut hwi,
-            WAVE_MAPPER,
-            &format,
-            0,
-            0,
-            CALLBACK_NULL,
-        )
+        waveInOpen(&mut hwi, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL)
     };
     if open_res != 0 {
         let err = format!("Could not open microphone (waveInOpen error {open_res})");
@@ -145,15 +179,17 @@ fn record_loop(
 
     let _ = ready_tx.send(Ok(()));
 
-    // Poll buffers at 15ms cadence — tiny CPU, instant stop latency
+    // Poll at 8ms cadence for snappy 20ms live audio frames
     while !stop_flag.load(Ordering::Relaxed) {
         let mut collected = false;
         for (idx, hdr) in headers.iter_mut().enumerate() {
             if (hdr.dwFlags & WHDR_DONE) != 0 {
                 let n_samples = (hdr.dwBytesRecorded / 2) as usize;
                 if n_samples > 0 {
+                    let slice = &buffers[idx][..n_samples.min(BUFFER_SAMPLES)];
+                    update_live_meters(slice);
                     if let Ok(mut out) = samples_out.lock() {
-                        out.extend_from_slice(&buffers[idx][..n_samples.min(BUFFER_SAMPLES)]);
+                        out.extend_from_slice(slice);
                     }
                 }
                 hdr.dwBytesRecorded = 0;
@@ -164,11 +200,10 @@ fn record_loop(
             }
         }
         if !collected {
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(8));
         }
     }
 
-    // Stop & flush any partially recorded buffer
     unsafe {
         waveInStop(hwi);
         waveInReset(hwi);
@@ -191,6 +226,42 @@ fn record_loop(
     }
 
     Ok(())
+}
+
+/// Computes instantaneous RMS volume and 7 voice-frequency Goertzel bands (180Hz..3600Hz)
+/// so the Liquid Glass AI visualizer reacts dynamically to pitch AND loudness!
+fn update_live_meters(samples: &[i16]) {
+    if samples.is_empty() {
+        return;
+    }
+
+    let rms = compute_rms(samples);
+    // Responsive curve: quiet speech ~0.18, normal speech ~0.55, loud speech -> 1.0
+    let norm_level = ((rms * 6.5).powf(0.62)).clamp(0.0, 1.0);
+    LIVE_LEVEL_BITS.store(norm_level.to_bits(), Ordering::Relaxed);
+
+    // 7 vocal formants / speech frequency centers (Hz)
+    const FREQS: [f32; NUM_BANDS] = [190.0, 340.0, 580.0, 950.0, 1450.0, 2200.0, 3200.0];
+    let n = samples.len() as f32;
+    let sr = SAMPLE_RATE as f32;
+
+    for (band_idx, &freq) in FREQS.iter().enumerate() {
+        let omega = 2.0 * std::f32::consts::PI * freq / sr;
+        let coeff = 2.0 * omega.cos();
+        let mut s_prev = 0.0f32;
+        let mut s_prev2 = 0.0f32;
+        for &raw in samples {
+            let x = raw as f32 / 32768.0;
+            let s = x + coeff * s_prev - s_prev2;
+            s_prev2 = s_prev;
+            s_prev = s;
+        }
+        let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+        let mag = (power.sqrt() / (n * 0.35)).powf(0.62);
+        // Blend slightly with overall volume so loud speech drives every bar higher
+        let val = (mag * 0.72 + norm_level * 0.45).clamp(0.0, 1.0);
+        LIVE_BANDS_BITS[band_idx].store(val.to_bits(), Ordering::Relaxed);
+    }
 }
 
 fn compute_rms(samples: &[i16]) -> f32 {
@@ -216,8 +287,8 @@ fn encode_wav(samples: &[i16]) -> Vec<u8> {
     buf.extend_from_slice(&file_len.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
-    buf.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
-    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
     buf.extend_from_slice(&CHANNELS.to_le_bytes());
     buf.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
     let byte_rate = SAMPLE_RATE * (CHANNELS as u32) * (BITS_PER_SAMPLE as u32 / 8);
@@ -234,7 +305,6 @@ fn encode_wav(samples: &[i16]) -> Vec<u8> {
     buf
 }
 
-/// Synthesizes and plays a very subtle, pleasant chime without external audio files.
 pub fn play_chime_start() {
     play_tone_async(660.0, 880.0, 70);
 }
@@ -256,7 +326,6 @@ fn play_tone_async(freq_start: f32, freq_end: f32, duration_ms: u32) {
         for i in 0..total {
             let t = i as f32 / total as f32;
             let freq = freq_start + (freq_end - freq_start) * t;
-            // Smooth Hann-like fade in/out envelope
             let env = (std::f32::consts::PI * t).sin();
             phase += 2.0 * std::f32::consts::PI * freq / sr as f32;
             let sample = (phase.sin() * env * 0.14 * 32767.0) as i16;
@@ -264,7 +333,6 @@ fn play_tone_async(freq_start: f32, freq_end: f32, duration_ms: u32) {
         }
         let wav = encode_wav(&pcm);
         unsafe {
-            // Play synchronously inside this short-lived thread so the buffer stays alive until finished
             PlaySoundW(
                 wav.as_ptr() as *const u16,
                 std::ptr::null_mut(),

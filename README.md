@@ -37,7 +37,8 @@ Typing in **Sinhala (සිංහල)**, **English**, or mixing both (**Singlish
   - **Groq Whisper (`whisper-large-v3-turbo`)** — Free tier (no credit card required), sub-second transcription speed.
   - **Google Gemini (`gemini-2.5-flash`)** — Free tier via Google AI Studio, industry-leading Sinhala & Sinhala+English code-switching accuracy.
   - **Custom OpenAI-Compatible Endpoint** — Point Svara to a local `whisper.cpp` server or any compatible API.
-- **Non-Intrusive Floating Pill Indicator** — A sleek, click-through dark pill at the bottom of your screen shows live recording & transcription status without ever stealing keyboard focus.
+- **macOS Liquid Glass UI Everywhere** — Both the **Settings window** and the **floating AI voice pill** use real-time Windows DWM Acrylic frosted glass that dynamically blurs and refracts whatever app or wallpaper is behind them, complete with specular glass highlights and luminous rims.
+- **60fps Audio-Reactive AI Voice Orb & Liquid Waveform** — Appears only when you hold your hotkey. Features a Grok/Siri-inspired glowing plasma orb and 9-bar vocal-formant liquid waveform that expands, blooms, and surges in real time with your voice pitch and loudness — completely click-through and focus-safe.
 - **Subtle Synthesized Audio Chimes** — Soft start/stop tones generated in-memory (no external audio files).
 - **Smart Clipboard Handling** — Pastes full Unicode (including Sinhala script) reliably into any app (Android Studio, Chrome, Notepad, Word, Slack, WhatsApp, terminals) and restores your previous clipboard contents automatically.
 - **Recent Transcription History** — Access your last 10 dictations right from the tray menu and click any item to copy it again.
@@ -48,7 +49,7 @@ Typing in **Sinhala (සිංහල)**, **English**, or mixing both (**Singlish
 ## Installation
 
 ### Option 1: Windows Installer (Recommended)
-1. Download **`Svara-Setup-1.0.0.exe`** from the [Releases](https://github.com/RashminaFdo/svara/releases) page.
+1. Download **`Svara-Setup-1.1.0.exe`** from the [Releases](https://github.com/RashminaFdo/svara/releases) page.
 2. Run the installer (no administrator privileges required).
 3. Launch **Svara** — it appears in your system tray!
 
