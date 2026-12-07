@@ -290,9 +290,13 @@ unsafe fn paint_liquid_glass_pill(hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
     // 1. Render Liquid Glass surface, top refraction sheen, rim glow, AI orb, and reactive bars
     render_glass_pixels(pixels, status, phase, vol, &bars);
 
-    // 2. Render razor-sharp label text on the right side via scratch DIB with clean alpha extraction
+    // 2. Render razor-sharp label text cleanly (full width when bars are hidden on Success/Error)
+    let label_left = match status {
+        OverlayStatus::Recording | OverlayStatus::Transcribing => 194,
+        OverlayStatus::Success | OverlayStatus::Error => 54,
+    };
     let label_rect = RECT {
-        left: 194,
+        left: label_left,
         top: 0,
         right: PILL_W - 14,
         bottom: PILL_H,
