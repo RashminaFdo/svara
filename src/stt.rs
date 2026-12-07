@@ -1,18 +1,21 @@
 use crate::config::{AppConfig, Language, Provider};
 use base64::Engine;
 use serde::Deserialize;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-// Persistent HTTP agent with TLS keep-alive -> eliminates ~250ms handshake overhead per dictation!
+// Persistent HTTP agent with Windows Schannel TLS + keep-alive -> eliminates ~250ms handshake per dictation!
 static HTTP_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 
 fn agent() -> &'static ureq::Agent {
     HTTP_AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(6))
-            .timeout_read(Duration::from_secs(18))
-            .build()
+        let mut builder = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(8))
+            .timeout_read(Duration::from_secs(20));
+        if let Ok(tls) = native_tls::TlsConnector::new() {
+            builder = builder.tls_connector(Arc::new(tls));
+        }
+        builder.build()
     })
 }
 
@@ -349,5 +352,30 @@ fn truncate_err(s: &str) -> String {
         format!("{}...", &trimmed[..48])
     } else {
         trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn https_tls_connects_to_groq_and_gemini() {
+        // Expect HTTP 401/400/403 (proving TLS handshake succeeded, NOT Transport error)
+        let groq = agent().get("https://api.groq.com/openai/v1/models").call();
+        match groq {
+            Err(ureq::Error::Status(code, _)) => assert!(code == 401 || code == 403),
+            Ok(_) => {}
+            Err(ureq::Error::Transport(t)) => panic!("Groq TLS transport failed: {t}"),
+        }
+
+        let gem = agent()
+            .get("https://generativelanguage.googleapis.com/v1beta/models")
+            .call();
+        match gem {
+            Err(ureq::Error::Status(code, _)) => assert!(code == 400 || code == 403 || code == 401),
+            Ok(_) => {}
+            Err(ureq::Error::Transport(t)) => panic!("Gemini TLS transport failed: {t}"),
+        }
     }
 }
